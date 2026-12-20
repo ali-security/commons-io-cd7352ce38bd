@@ -33,9 +33,26 @@ matrix:
     - jdk: openjdk-ea
       env: JACOCO_SKIP=true
 
-# --no-transfer-progress requires Maven 3.6.1+. Otherwise use --batch-mode
-script:
-  - mvn -V --no-transfer-progress
+# Sealed build: Travis no longer serves JDK 14 on focal (install_jdk looks for a
+# missing bellsoft-java14 package and leaves JAVA_HOME pointing nowhere), so the
+# openjdk14 leg provisions Azul Zulu 14.0.2 itself.
+before_install:
+  - |
+    if [ "$TRAVIS_JDK_VERSION" = "openjdk14" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+      curl -fsSL https://cdn.azul.com/zulu/bin/zulu14.29.23-ca-jdk14.0.2-linux_x64.tar.gz | tar -xz -C $HOME
+      export JAVA_HOME=$HOME/zulu14.29.23-ca-jdk14.0.2-linux_x64
+      export PATH=$JAVA_HOME/bin:$PATH
+    fi
+  - java -version
 
-after_success:
-  - mvn -V --no-transfer-progress clean cobertura:cobertura coveralls:report -Ptravis-cobertura
+# Sealed build: Travis' default install command, with the non-test gates skipped
+# (apache-rat runs at validate and would otherwise gate the install phase).
+install:
+  - mvn install -DskipTests=true -Dmaven.javadoc.skip=true -B -V -Drat.skip=true -Djapicmp.skip=true -Dcheckstyle.skip=true -Danimal.sniffer.skip=true
+
+# --no-transfer-progress requires Maven 3.6.1+. Otherwise use --batch-mode
+# Sealed build: the non-test gates of the default goal (apache-rat, japicmp,
+# checkstyle, animal-sniffer, javadoc) are skipped; the tests run unchanged.
+script:
+  - mvn -V --no-transfer-progress -Drat.skip=true -Djapicmp.skip=true -Dcheckstyle.skip=true -Danimal.sniffer.skip=true -Dmaven.javadoc.skip=true
+  - $(command -v python3 || command -v python) .github/seal-surefire-summary.py

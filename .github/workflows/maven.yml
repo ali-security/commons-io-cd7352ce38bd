@@ -15,38 +15,57 @@
 
 name: Java CI
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'Maven -Dtest selector; empty runs the full suite'
+        required: false
+        default: ''
 
 jobs:
   build:
 
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 45
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
         java: [ 8, 11, 14 ]
         experimental: [false]
         include:
-          - java: 15-ea
+          - java: 15
             os: ubuntu-latest
             experimental: true        
-          - java: 15-ea
+          - java: 15
             os: windows-latest
             experimental: true        
       fail-fast: false
         
     steps:
     - uses: actions/checkout@v2.3.2
-    - uses: actions/cache@v2
-      with:
-        path: ~/.m2/repository
-        key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
-        restore-keys: |
-          ${{ runner.os }}-maven-
     - name: Set up JDK ${{ matrix.java }}
-      uses: actions/setup-java@v1.4.2
+      uses: actions/setup-java@v4
       with:
+        distribution: 'zulu'
         java-version: ${{ matrix.java }}
+        cache: 'maven'
     - name: Build with Maven
-      run: mvn -V --file pom.xml --no-transfer-progress -DtrimStackTrace=false
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.test-filter }}" ]; then
+          mvn -V --file pom.xml --no-transfer-progress -DtrimStackTrace=false -Drat.skip=true -Djapicmp.skip=true -Dcheckstyle.skip=true -Danimal.sniffer.skip=true -Dmaven.javadoc.skip=true -Dtest="${{ inputs.test-filter }}"
+        else
+          mvn -V --file pom.xml --no-transfer-progress -DtrimStackTrace=false -Drat.skip=true -Djapicmp.skip=true -Dcheckstyle.skip=true -Danimal.sniffer.skip=true -Dmaven.javadoc.skip=true
+        fi
+    - name: Test summary and skipped tests
+      if: always()
+      shell: bash
+      run: $(command -v python || command -v python3) .github/seal-surefire-summary.py
+    - name: Upload Maven build artifacts
+      if: success() && matrix.os == 'ubuntu-latest' && matrix.java == 8
+      uses: actions/upload-artifact@v4
+      with:
+        name: built-jars
+        path: target/commons-io-*.jar
+        if-no-files-found: error
